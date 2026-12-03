@@ -1,0 +1,61 @@
+# Venice Truffle app
+
+Truffle SDK app (`org.deepshard.venice`) for the Venice API. It runs as a foreground
+process on the orb and exposes eight MCP tools, so Truffle can get a second opinion
+from an outside model instead of grading its own work.
+
+The models that matter here are the private ones: only models carrying both
+end-to-end encryption and TEE attestation make an external verdict attributable to
+a specific enclave rather than to the process that produced it.
+
+## Tools
+
+| Tool | What it does |
+| --- | ---|
+| `chat_external` | One completion from a Venice model, used as an outside checker on a verdict Truffle produced itself |
+| `fleet_gate_check` | Runs the fleet rubric, then asks Venice to judge the verdict for vacuity and semantic gaps |
+| `tee_attestation` | Signing key and enclave quotes for a model, with a nonce so the report is tied to this request |
+| `check_limits_and_balance` | Rate limits and remaining balance for the key |
+| `list_models` | Models by type, optionally filtered to TEE + E2EE only |
+| `generate_image` | Image generation |
+| `web_search` | Source-backed search |
+| `web_scrape` | Page body extraction |
+
+## Files
+
+- `truffile.yaml` — the native v4 manifest used for install (multi-connection)
+- `truffile.cli.yaml` — v2 variant for the CLI builder, which rejects the native v4 shape
+- `foreground.py` — foreground process, tool registration, and the `--verify` entrypoint
+- `venice_client.py` — API client
+- `venice_common.py`, `venice_config.py`, `venice_foreground.py`, `tools.py`, `verify.py`
+- `tests/` — unit tests plus app-shell tests that drive the registered tools through `AppHarness`
+
+## Install
+
+The manifest has a hard key gate. The `text` step's validator runs
+`python ./foreground.py --verify`, which hits the rate-limits endpoint; an empty or
+invalid key exits 1 and a non-zero validator aborts the install. There is no
+install-without-a-key path.
+
+One-step, non-interactive deploy from a machine on the local network:
+
+```sh
+truffile deploy ./venice --answers-file answers.json --non-interactive
+```
+
+`answers.json` is `{"apikey": "sk-vic_..."}`. The answers file is excluded from the
+uploaded bundle, so the key never ships inside it. Get the key at
+https://venice.ai in the account API section.
+
+`--dry-run` is local preflight only. Firmware still validates the full v4 manifest at
+deploy.
+
+## Tests
+
+```sh
+python -m pytest
+```
+
+The shell tests patch the client factory once and run every tool against a fake
+transport, including the attestation route, which has to build its body from the
+request because the enclave echoes the nonce.

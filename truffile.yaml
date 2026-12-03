@@ -1,0 +1,85 @@
+truffile_version: 4
+connections: multi
+
+metadata:
+  name: Venice
+  bundle_id: org.deepshard.venice
+  description: |
+    Chat, generate images and run source-backed web search through the Venice API,
+    over end-to-end encrypted private models. Also reads the TEE attestation and
+    response signature for a model, so a verdict can be attributed to a specific
+    enclave rather than to the process that produced it.
+  icon_file: ./icon.png
+  foreground:
+    process:
+      cmd:
+        - python
+        - ./foreground.py
+      working_directory: /
+      environment:
+        PYTHONUNBUFFERED: "1"
+
+steps:
+  - name: Copy application files
+    type: files
+    scope: install
+    update_policy: run_on_update
+    files:
+      - source: ./foreground.py
+        destination: ./foreground.py
+      - source: ./venice_foreground.py
+        destination: ./venice_foreground.py
+      - source: ./venice_client.py
+        destination: ./venice_client.py
+      - source: ./venice_common.py
+        destination: ./venice_common.py
+      - source: ./venice_config.py
+        destination: ./venice_config.py
+      - source: ./tools.py
+        destination: ./tools.py
+      - source: ./verify.py
+        destination: ./verify.py
+
+  - name: Configure Venice API key
+    type: text
+    scope: connection
+    update_policy: run_on_update
+    update_check: python ./foreground.py --verify
+    ui_state_on_show: user_interaction_ready
+    ui_state_on_complete: move_to_background
+    content: |
+      Enter your Venice API key.
+
+      To get a key:
+      1. Go to https://venice.ai and open the account API section
+      2. Create a key and paste it below
+
+      This app enables these tools:
+      - chat_external: one completion from a Venice model, used as an outside
+        checker on a verdict Truffle produced itself
+      - check_limits_and_balance: rate limits and remaining balance for the key
+      - fleet_gate_check: run the fleet rubric, then ask Venice to judge the
+        verdict for vacuity and semantic gaps
+      - tee_attestation: the signing key and enclave quotes for a model, with a
+        nonce so the report is tied to this request
+      - generate_image, list_models, web_search, web_scrape
+
+      Private models are the ones that matter here: only models carrying both
+      end-to-end encryption and TEE attestation can make a second verdict
+      attributable. No email identity is read from the key, so there is no
+      account alias to derive.
+    fields:
+      - name: api_key
+        label: Venice API Key
+        type: password
+        placeholder: sk-vic_...
+        env: VENICE_API_KEY
+    validator:
+      type: bash
+      run: |
+        python ./foreground.py --verify
+      timeout: 120
+      error_message: |
+        Could not verify VENICE_API_KEY. The check calls the rate-limits endpoint,
+        which rejects a bad key; the models endpoint returns 200 for one. Confirm
+        the key is valid and has access.

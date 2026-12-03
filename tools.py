@@ -21,6 +21,9 @@ class ToolDefinition:
 
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False}
+# These four endpoints bill per call or per token. Marking them read-only would
+# let a harness run them without confirmation, so the spend would be silent.
+SPEND = {"readOnlyHint": False, "destructiveHint": False}
 
 TOOLS = [
     ToolDefinition(
@@ -53,7 +56,7 @@ TOOLS = [
             "Example:\nchat_external(prompt='Why can a rubric that only checks exit codes pass a broken change?')"
         ),
         icon="chat",
-        annotations=READ_ONLY,
+        annotations=SPEND,
     ),
     ToolDefinition(
         name="generate_image",
@@ -67,7 +70,7 @@ TOOLS = [
             "Example:\ngenerate_image(prompt='isometric diagram of a worktree fleet on one host')"
         ),
         icon="image",
-        annotations=READ_ONLY,
+        annotations=SPEND,
     ),
     ToolDefinition(
         name="web_search",
@@ -82,7 +85,7 @@ TOOLS = [
             "Example:\nweb_search(query='Intel TDX attestation quote verification')"
         ),
         icon="globe",
-        annotations=READ_ONLY,
+        annotations=SPEND,
     ),
     ToolDefinition(
         name="web_scrape",
@@ -95,7 +98,7 @@ TOOLS = [
             "Example:\nweb_scrape(url='https://docs.venice.ai/')"
         ),
         icon="file",
-        annotations=READ_ONLY,
+        annotations=SPEND,
     ),
     ToolDefinition(
         name="check_limits_and_balance",
@@ -118,8 +121,7 @@ TOOLS = [
             "came from a specific attested enclave rather than from a server you take on trust. "
             "Needs no API key.\n\n"
             "Parameters:\n"
-            "- model (required): a model id whose capabilities include TEE attestation.\n"
-            "- nonce (optional): 32 bytes as 64 hex chars; generated if omitted.\n\n"
+            "- model (required): a model id whose capabilities include TEE attestation.\n\n"
             "Example:\ntee_attestation(model='e2ee-glm-5-3-flash')"
         ),
         icon="shield",
@@ -148,7 +150,7 @@ TOOLS = [
             "Example:\nfleet_gate_check(session_id='bot-20261127-164518', verdict='PASS', rubric_json='{...}', checks=[{'name':'results json','rc':0,'expected_rc':0,'passed':true}], diff={'commits':1,'insertions':4,'deletions':0,'vacuous':false})"
         ),
         icon="shield-check",
-        annotations=READ_ONLY,
+        annotations=SPEND,
     ),
 ]
 

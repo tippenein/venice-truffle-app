@@ -7,12 +7,12 @@ what the client actually sends and how it parses what comes back.
 from __future__ import annotations
 
 import pytest
+from pathlib import Path
 
 from conftest import FakeTransport, make_response, ATTESTATION_BODY
+import venice_common as common
 from venice_client import VeniceApiError, VeniceClient
 import foreground
-
-pytestmark = pytest.mark.asyncio
 
 KEY = "test-key"
 
@@ -141,3 +141,48 @@ def test_answer_parsing_survives_drift():
     # a model that never labels anything returns empty fields, not a crash
     assert foreground.parse_checker_answer("looks fine to me") == {
         "judgement": "", "confidence": "", "vacuous": "", "misses": ""}
+
+
+# --- quote presence ----------------------------------------------------
+
+def test_nvidia_quote_is_not_inferred_from_intel():
+    # an Intel-only report must not read as carrying a Nvidia quote
+    summary = foreground.summarize_attestation(ATTESTATION_BODY.json(), "n-SENT")
+    assert summary["intel_quote_present"] is True
+    assert summary["nvidia_quote_present"] is False
+    both = {"intel_quote": "deadbeef", "nvidia_quote": "cafe"}
+    assert foreground.summarize_attestation(both, "x")["nvidia_quote_present"] is True
+
+
+# --- retry guidance ----------------------------------------------------
+
+def test_transport_failure_is_retryable():
+    # a socket timeout is the canonical retryable failure and carries no status
+    exc = VeniceApiError("Venice transport error: timed out", status_code=None,
+                         error_code="TRANSPORT_ERROR")
+    assert exc.retryable is True
+    assert common.is_retryable(None, "TRANSPORT_ERROR") is True
+    assert common.is_retryable(404, "NOT_FOUND") is False
+
+
+async def test_spend_limit_surfaces_as_spend_not_generic_failure():
+    drained = FakeTransport({"POST /chat/completions": make_response(
+        {"error": {"code": "INSUFFICIENT_BALANCE"}}, status=402)})
+    with pytest.raises(VeniceApiError) as exc:
+        await client(drained).chat([{"role": "user", "content": "hi"}], "glm-4.6")
+    assert "spend limit" in str(exc.value)
+    assert exc.value.error_code == "INSUFFICIENT_BALANCE"
+    assert exc.value.retryable is False
+
+
+# --- media over the ceiling --------------------------------------------
+
+def test_media_over_ceiling_writes_a_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    big = "A" * (common.BASE64_CEILINGS["image"] + 1)
+    out = foreground.spill_media([{"b64_json": "small"}, {"b64_json": big}], "image")
+    assert out[0] == {"b64_json": "small"}          # under the ceiling stays inline
+    assert out[1]["inline"] is False
+    assert out[1]["bytes"] == len(big)
+    assert Path(out[1]["path"]).exists()
+    assert Path(out[1]["path"]).parent == tmp_path / "media"

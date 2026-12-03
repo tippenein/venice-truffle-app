@@ -37,8 +37,6 @@ steps:
         destination: ./venice_config.py
       - source: ./tools.py
         destination: ./tools.py
-      - source: ./verify.py
-        destination: ./verify.py
 
   - name: Configure Venice API key
     type: text
@@ -61,7 +59,7 @@ steps:
       - fleet_gate_check: run the fleet rubric, then ask Venice to judge the
         verdict for vacuity and semantic gaps
       - tee_attestation: the signing key and enclave quotes for a model, with a
-        nonce so the report is tied to this request
+        nonce generated here, so the report is tied to this request
       - generate_image, list_models, web_search, web_scrape
 
       Private models are the ones that matter here: only models carrying both

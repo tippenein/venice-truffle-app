@@ -13,8 +13,6 @@ from venice_client import VeniceClient
 import foreground
 from truffile.app_runtime import AppHarness
 
-pytestmark = pytest.mark.asyncio
-
 
 @pytest.fixture
 def shell(monkeypatch, transport):
@@ -76,6 +74,9 @@ async def test_tee_attestation_shell(shell):
     assert payload["summary"]["signing_address"] == "0xAbCd"
     assert payload["summary"]["nonce_fresh"] is True   # generated nonce echoed back
     assert "Authorization" not in transport.calls[0]["headers"]
+    # the app generates the nonce; a caller cannot supply one and replay a report
+    assert len(payload["nonce"]) == 64
+    assert all(c in "0123456789abcdef" for c in payload["nonce"])
 
 
 async def test_fleet_gate_check_shell_agrees_and_attests(shell):
@@ -116,6 +117,25 @@ async def test_fleet_gate_check_reports_call_failure(shell, monkeypatch):
     payload = result_of(res, "fleet_gate_check")
     assert payload["status"] == "error"
     assert "external gate check failed" in payload["message"]
+    assert "spend limit" in payload["message"]
+
+
+async def test_fleet_gate_check_no_verdict_is_not_a_disagreement(shell, monkeypatch):
+    harness, _ = shell
+    drifted = FakeTransport({"POST /chat/completions": make_response(
+        {"id": "chatcmpl-drift",
+         "choices": [{"message": {"content": "looks fine to me"}}]})})
+    monkeypatch.setattr(foreground, "_client",
+                        lambda: VeniceClient(api_key="test-key", transport=drifted))
+    res = await harness.run_fg(calls=[("fleet_gate_check", {
+        "session_id": "bot-2", "verdict": "PASS", "rubric_json": "{}",
+        "checks": [], "diff": {}})])
+    payload = result_of(res, "fleet_gate_check")
+    assert payload["status"] == "success"
+    # an unparsed answer must not come back as a verdict of disagreement
+    assert payload["verdict_state"] == "no_verdict"
+    assert payload["agrees"] is None
+    assert "no parseable judgement" in payload["message"]
 
 
 async def test_verify_entrypoint_reports_success(shell):

@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
+import os
 import secrets
+import time
 from typing import Any, Optional
 
 from truffile.app_runtime import ForegroundApp, ToolSpec, err, ok
@@ -76,7 +79,7 @@ def summarize_attestation(report: dict[str, Any], nonce: str) -> dict[str, Any]:
         "signing_address": report.get("signing_address") or "",
         "signing_key_present": bool(read_attestation_key(report)),
         "intel_quote_present": bool(report.get("intel_quote")),
-        "nvidia_quote_present": bool(report.get("nvidia_quote") or report.get("intel_quote")),
+        "nvidia_quote_present": bool(report.get("nvidia_quote")),
         "verified": report.get("verified"),
         "nonce_fresh": attestation_is_fresh(report, nonce),
         "debug_mode": bool(report.get("debug_mode") or report.get("debugEnclave")),
@@ -133,6 +136,48 @@ def parse_checker_answer(text: str) -> dict[str, str]:
         key = head.strip().lower()
         if key in out and rest.strip():
             out[key] = rest.strip()
+    return out
+
+
+# --- media ceilings ----------------------------------------------------
+
+def _media_payload(item: Any) -> str:
+    """Pull the base64 payload out of a media item, whichever name it uses."""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        for field in ("b64_json", "b64_content", "b64", "base64", "content"):
+            value = item.get(field)
+            if isinstance(value, str) and value:
+                return value
+    return ""
+
+
+def write_media(payload: str, kind: str, index: int) -> str:
+    """Decode a base64 payload into media/ next to the app and return the path."""
+    directory = os.path.join(os.getcwd(), "media")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, f"{kind}-{int(time.time())}-{index}.bin")
+    try:
+        raw = base64.b64decode(payload)
+    except Exception:  # noqa: BLE001 - the payload may already be raw text
+        raw = payload.encode("utf-8", errors="replace")
+    with open(path, "wb") as handle:
+        handle.write(raw)
+    return path
+
+
+def spill_media(items: list[Any], kind: str) -> list[Any]:
+    """Replace any payload over the documented ceiling with a disk path."""
+    ceiling = common.BASE64_CEILINGS[kind]
+    out: list[Any] = []
+    for index, item in enumerate(items):
+        payload = _media_payload(item)
+        if not payload or len(payload) <= ceiling:
+            out.append(item)
+            continue
+        out.append({"path": write_media(payload, kind, index),
+                    "bytes": len(payload), "inline": False})
     return out
 
 
@@ -214,7 +259,8 @@ async def generate_image(prompt: str, model: str = "",
         return err(f"Venice image generation failed: {exc}")
     data = body.get("data") or body.get("images") or []
     count = len(data) if isinstance(data, list) else 0
-    return ok(f"generated {count} image(s) with {chosen}", images=data,
+    images = spill_media(data, "image") if isinstance(data, list) else data
+    return ok(f"generated {count} image(s) with {chosen}", images=images,
               balance=balance, model=chosen)
 
 
@@ -265,8 +311,11 @@ async def check_limits_and_balance() -> dict:
 
 
 @app.tool(_spec("tee_attestation"))
-async def tee_attestation(model: str, nonce: str = "") -> dict:
-    sent = nonce or new_nonce()
+async def tee_attestation(model: str) -> dict:
+    # The nonce comes from here, never from the caller. A nonce the verified
+    # party picks lets a captured (nonce, report) pair be replayed and still
+    # read as fresh.
+    sent = new_nonce()
     try:
         report = await _client().tee_attestation(model, sent)
     except VeniceApiError as exc:
@@ -325,15 +374,29 @@ async def fleet_gate_check(session_id: str, verdict: str, rubric_json: str,
         except Exception as exc:  # noqa: BLE001
             signature = {"error": str(exc)}
 
-    agrees = parsed.get("judgement", "").lower().startswith("agree")
+    judgement = parsed.get("judgement", "").lower()
+    if not judgement:
+        state = "no_verdict"
+        agrees = None
+    elif judgement.startswith("agree"):
+        state = "agrees"
+        agrees = True
+    else:
+        state = "disagrees"
+        agrees = False
+    label = {
+        "agrees": "outside reviewer agrees",
+        "disagrees": "outside reviewer disagrees",
+        "no_verdict": "outside reviewer returned no parseable judgement",
+    }[state]
     return ok(
-        f"external check on {session_id}: recorded {verdict} -> "
-        f"{'outside reviewer agrees' if agrees else 'outside reviewer disagrees'} "
+        f"external check on {session_id}: recorded {verdict} -> {label} "
         f"({parsed.get('confidence') or 'unrated'}); "
         f"attested={attestation.get('verified')} nonce_fresh={attestation.get('nonce_fresh')}",
         session_id=session_id,
         recorded_verdict=verdict,
         external_verdict=parsed,
+        verdict_state=state,
         agrees=agrees,
         checker={"model": chosen, "request_id": request_id, "usage": _usage(body),
                  "balance": balance},

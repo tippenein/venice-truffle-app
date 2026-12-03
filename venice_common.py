@@ -12,11 +12,9 @@ from typing import Any, Optional
 BASE_URL = "https://api.venice.ai/api/v1"
 API_KEY_ENV = "VENICE_API_KEY"
 
-# Default image model + per-unit price, verified against docs on 2026-11-30.
-# Overridable at call time; the live list is the source of truth.
+# Default image model, checked against the live list on 2026-12-01.
+# Overridable at call time; the live list is the source of truth for models and prices.
 DEFAULT_IMAGE_MODEL = "z-image-turbo"
-IMAGE_UNIT_PRICE_USD = 0.01
-AUGMENT_UNIT_PRICE_USD = 0.01
 
 # Venice returns inline media as base64. These are the documented ceilings;
 # anything larger is written to disk and returned as a path.
@@ -122,8 +120,11 @@ def error_code_from_payload(payload: Any) -> str:
     return ""
 
 
-def is_retryable(status_code: int, error_code: str) -> bool:
-    if status_code in RETRYABLE_STATUSES:
+def is_retryable(status_code: Optional[int], error_code: str) -> bool:
+    """True when the caller should retry. Transport failures count: a socket
+    timeout is the canonical retryable failure and carries no status code."""
+    if status_code is not None and status_code in RETRYABLE_STATUSES:
         return True
     lowered = error_code.lower()
-    return any(token in lowered for token in ("rate limit", "too many requests", "timeout"))
+    return any(token in lowered for token in
+               ("rate limit", "too many requests", "timeout", "transport"))

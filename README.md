@@ -14,10 +14,10 @@ a specific enclave rather than to the process that produced it.
 | --- | ---|
 | `chat_external` | One completion from a Venice model, used as an outside checker on a verdict Truffle produced itself |
 | `fleet_gate_check` | Runs the fleet rubric, then asks Venice to judge the verdict for vacuity and semantic gaps |
-| `tee_attestation` | Signing key and enclave quotes for a model, with a nonce so the report is tied to this request |
+| `tee_attestation` | Signing key and enclave quotes for a model, with a nonce generated here so the report is tied to this request |
 | `check_limits_and_balance` | Rate limits and remaining balance for the key |
 | `list_models` | Models by type, optionally filtered to TEE + E2EE only |
-| `generate_image` | Image generation |
+| `generate_image` | Image generation; a payload over the base64 ceiling is written to `media/` and returned as a path |
 | `web_search` | Source-backed search |
 | `web_scrape` | Page body extraction |
 
@@ -27,7 +27,7 @@ a specific enclave rather than to the process that produced it.
 - `truffile.cli.yaml` — v2 variant for the CLI builder, which rejects the native v4 shape
 - `foreground.py` — foreground process, tool registration, and the `--verify` entrypoint
 - `venice_client.py` — API client
-- `venice_common.py`, `venice_config.py`, `venice_foreground.py`, `tools.py`, `verify.py`
+- `venice_common.py`, `venice_config.py`, `venice_foreground.py`, `tools.py`
 - `tests/` — unit tests plus app-shell tests that drive the registered tools through `AppHarness`
 
 ## Install
@@ -49,6 +49,18 @@ https://venice.ai in the account API section.
 
 `--dry-run` is local preflight only. Firmware still validates the full v4 manifest at
 deploy.
+
+## Failure paths and annotations
+
+- A 402 or a spend-limit code raises its own message naming the spend limit, not the
+  generic request failure, so a drained key is readable from the error.
+- A transport failure (socket timeout, DNS, refused connection) carries no status code
+  and is marked retryable, so the retry guidance fires on the failure most worth retrying.
+- `fleet_gate_check` reports `verdict_state` as `agrees`, `disagrees` or `no_verdict`. An
+  answer the parser cannot read is `no_verdict`, never a disagreement.
+- The five endpoints that bill (`chat_external`, `fleet_gate_check`, `generate_image`,
+  `web_search`, `web_scrape`) are marked `readOnlyHint: false`. The three that only read
+  (`list_models`, `check_limits_and_balance`, `tee_attestation`) are marked read-only.
 
 ## Tests
 

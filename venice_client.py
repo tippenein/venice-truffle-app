@@ -113,9 +113,7 @@ class VeniceApiError(RuntimeError):
         self.error_code = error_code
         self.raw = raw
         self.retry_after_seconds = retry_after_seconds
-        self.retryable = (
-            status_code is not None and common.is_retryable(status_code, error_code)
-        )
+        self.retryable = common.is_retryable(status_code, error_code)
 
 
 class VeniceClient:
@@ -167,6 +165,14 @@ class VeniceClient:
             )
         if status >= 400:
             code = common.error_code_from_payload(response.json())
+            if status == 402 or code in common.SPEND_CODES:
+                raise VeniceApiError(
+                    f"Venice spend limit ({status}) {code}".strip(),
+                    status_code=status,
+                    error_code=code,
+                    raw=response.text[:500],
+                    retry_after_seconds=common.parse_retry_after_seconds(response),
+                )
             raise VeniceApiError(
                 f"Venice request failed ({status}) {code}".strip(),
                 status_code=status,
@@ -219,12 +225,6 @@ class VeniceClient:
         if isinstance(data, list):
             return [m for m in data if isinstance(m, dict)]
         return []
-
-    async def traits(self, model_type: str = "text") -> dict[str, Any]:
-        response = await self._request("GET", "/models/traits", params={"type": model_type})
-        payload = response.json() or {}
-        data = payload.get("data") if isinstance(payload, dict) else payload
-        return data if isinstance(data, dict) else {}
 
     async def chat(
         self,

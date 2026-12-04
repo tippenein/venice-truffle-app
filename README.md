@@ -43,7 +43,9 @@ One-step, non-interactive deploy from a machine on the local network:
 truffile deploy ./venice --answers-file answers.json --non-interactive
 ```
 
-`answers.json` is `{"apikey": "sk-vic_..."}`. The answers file is excluded from the
+`answers.json` is `{"api_key": "sk-vic_..."}`. The key must match the manifest field
+name `api_key`, not `apikey`; a wrong key in the answers file leaves the environment
+variable unset and the validator aborts the install. The answers file is excluded from the
 uploaded bundle, so the key never ships inside it. Get the key at
 https://venice.ai in the account API section.
 
